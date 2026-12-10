@@ -3,7 +3,8 @@
    states.html lists them all). */
 (function () {
   "use strict";
-  const EP = window.EP, D = EP.data, F = EP.fmt, esc = EP.esc;
+  const EP = window.EP, F = EP.fmt, esc = EP.esc;
+  let D = EP.data;                  // set again after the API answers (see the end of this file)
   const P = (EP.pages = {});
   const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -23,11 +24,45 @@
       '<a class="btn" href="' + location.pathname.split("/").pop() + '">Try again</a>');
   }
 
+  function workspaceStart(nav) {
+    const upload = !D.demoOnly;
+    EP.shell(nav, `<header class="page-head workspace-heading"><div><h1>Energy workspace</h1><p class="sub">No meter loaded</p></div></header>
+      <div class="workspace-options ${upload ? "" : "workspace-options-demo"}">
+        ${upload ? `<section class="panel workspace-option">
+          <span class="workspace-icon">${EP.icon.upload}</span>
+          <h2>Add your meter readings</h2>
+          <p>Upload a CSV with at least four weeks of readings to get an hourly forecast and see deviations that need review.</p>
+          <a class="btn btn-primary" href="upload.html">Add readings</a>
+        </section>` : ""}
+        <section class="panel workspace-option">
+          <span class="workspace-icon">${EP.icon.model}</span>
+          <h2>Explore a historical meter</h2>
+          <p>Run the model on real Portuguese meter readings from June 2014. Inspect the next 24 hours and decide how to follow up on a spike.</p>
+          <button class="btn ${upload ? "" : "btn-primary"}" id="run-demo" type="button">Run live demo</button>
+          <p id="demo-status" class="small" role="status" hidden></p>
+        </section>
+      </div>`);
+    const button = $("#run-demo"), status = $("#demo-status");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      status.hidden = false;
+      status.textContent = "Opening the demo workspace…";
+      try {
+        await EP.api("demo", { method: "POST" });
+        EP.saveSettings({ meterName: "", sensitivity: "Standard" });
+        location.href = "index.html";
+      } catch (e) {
+        status.textContent = e.message;
+        button.disabled = false;
+      }
+    });
+  }
+
   // ================================================================ Overview
   P.overview = function () {
     const s = EP.settings(), now = EP.parse(D.now);
     const head = (sub) => `<header class="page-head"><div><h1>${esc(s.meterName)}</h1><p class="sub">${sub}</p></div>
-      <a class="btn" href="upload.html">${EP.icon.upload}Add readings</a></header>`;
+      ${D.demoOnly ? "" : `<a class="btn" href="upload.html">${EP.icon.upload}Add readings</a>`}</header>`;
 
     if (EP.state === "loading") {
       return EP.shell("overview", head("Loading readings") + `<div class="stack">${loadingBlock(0)}<div class="grid-2">${loadingBlock(3)}${loadingBlock(3)}</div></div>`);
@@ -42,15 +77,20 @@
 
     const alerts = EP.alerts(), open = alerts.filter((a) => a.status === "needs_review");
     const t = D.today, off = Math.abs(t.pct) >= 5;
-    const todayAlert = open.find((a) => EP.parse(a.start).toDateString() === now.toDateString());
-    const status = off
-      ? `Today is running <b>${Math.round(Math.abs(t.pct))}% ${t.pct > 0 ? "above" : "below"}</b> expected.`
-      : `Today is <b>in line</b> with expected.`;
-    const meta = `${F.kwh(t.actual)} used by ${F.time(now)}; the forecast for these hours was ${F.kwh(t.expected)}.` +
+    const yesterday = t.label === "Yesterday";            // the readings end at midnight
+    const dayShown = yesterday ? EP.parse(t.date) : now;
+    const todayAlert = open.find((a) => EP.parse(a.start).toDateString() === dayShown.toDateString());
+    const status = yesterday
+      ? (off ? `Yesterday was <b>${Math.round(Math.abs(t.pct))}% ${t.pct > 0 ? "above" : "below"}</b> expected.` : `Yesterday was <b>in line</b> with expected.`)
+      : (off ? `Today is running <b>${Math.round(Math.abs(t.pct))}% ${t.pct > 0 ? "above" : "below"}</b> expected.` : `Today is <b>in line</b> with expected.`);
+    const meta = (yesterday
+      ? `${F.kwh(t.actual)} used on ${F.day(dayShown)}; the forecast was ${F.kwh(t.expected)}.`
+      : `${F.kwh(t.actual)} used by ${F.time(now)}; the forecast for these hours was ${F.kwh(t.expected)}.`) +
       (todayAlert ? ` Most of the difference is an alert that started at ${F.time(EP.parse(todayAlert.start))}. <a href="alert.html?id=${todayAlert.id}">Review the alert</a>` : "");
     const n24 = D.next24, peakAt = EP.parse(n24.peakAt), lowAt = EP.parse(n24.lowAt);
     const dayWord = (d) => (d.toDateString() === now.toDateString() ? "today" : "tomorrow");
     const monthCost = D.month.excessKwh * s.tariff;
+    const demoAlert = D.dataset === "demo" && (open.find((a) => a.direction === "spike" && a.severity === "high") || open.find((a) => a.direction === "spike"));
 
     const review = open.length
       ? `<ul class="review-list">${open.slice(0, 4).map((a) => `<li><a href="alert.html?id=${a.id}">
@@ -60,7 +100,11 @@
           </a></li>`).join("")}</ul>`
       : `<div class="empty" style="padding:34px 20px"><h2>Nothing to review</h2><p>Every alert has a decision. New alerts appear here as soon as a reading is outside the normal range.</p></div>`;
 
-    EP.shell("overview", head(`Readings up to ${F.dayTime(EP.parse(D.meter.dataTo))}`) + `
+    EP.shell("overview", head(`Readings up to ${F.dayTime(EP.parse(D.meter.dataTo))}, ${EP.parse(D.meter.dataTo).getFullYear()}`) + `
+      ${D.dataset === "demo" ? `<section class="demo-banner" aria-label="Historical demo">
+        <div><strong>Historical demo</strong><p>Meter MT_155 · Portugal, June 2014</p></div>
+        ${demoAlert ? `<a class="btn" href="alert.html?id=${demoAlert.id}">Review a consumption spike</a>` : ""}
+      </section>` : ""}
       <div class="status-wrap"><div>
         <p class="status-line ${off ? "" : "ok"}">${status}</p>
         <p class="status-meta">${meta}</p>
@@ -80,8 +124,8 @@
             <p class="note">Highest around ${F.time(peakAt)} ${dayWord(peakAt)} (${F.num(n24.peak)} kWh per hour), lowest around ${F.time(lowAt)} ${dayWord(lowAt)} (${F.num(n24.low)}).</p></div>
           <div class="fact"><h3>Above expected this month</h3><p class="value">${F.num(D.month.excessKwh)} <small>kWh</small></p>
             <p class="note">About ${F.money(monthCost)} at your tariff of ${F.money(s.tariff)} per kWh, from ${D.month.alerts} ${D.month.alerts === 1 ? "alert" : "alerts"}.</p></div>
-          <div class="fact"><h3>Forecast accuracy for this meter</h3><p class="value">${F.num(D.accuracy.wape, 1)}% <small>average miss</small></p>
-            <p class="note">Measured on all of 2014. Repeating yesterday's reading misses by ${F.num(D.accuracy.baselineWape, 1)}%. <a href="model.html">Model report</a></p></div>
+          <div class="fact"><h3>Forecast accuracy for this meter</h3><p class="value">${D.accuracy.wape == null ? "—" : F.num(D.accuracy.wape, 1) + "%"} <small>WAPE</small></p>
+            <p class="note">Measured on ${D.report.evaluatedOn ? esc(D.report.evaluatedOn.split(" (")[0]) : "all of 2014"}. <a href="model.html">Model report</a></p></div>
         </section>
       </div>`);
     EP.chart($("#chart"), D.history.concat(D.forecast), { label: "Actual and expected consumption for the last 7 days, with the forecast for the next 24 hours" });
@@ -154,7 +198,7 @@
   const NOTE_MAX = 280;
   P.alert = function () {
     const all = EP.alerts();
-    const id = EP.param("id") || (all.find((a) => a.status === "needs_review") || all[0]).id;
+    const id = EP.param("id") || (all.find((a) => a.status === "needs_review") || all[0])?.id;
     let a = all.find((x) => x.id === id);
     const back = `<a class="back" href="alerts.html">${EP.icon.back}Alerts</a>`;
     if (!a) {
@@ -226,7 +270,11 @@
     function wire() {
       const reopen = $("#reopen");
       if (reopen) {
-        reopen.addEventListener("click", () => { EP.undo(a.id); a = Object.assign({}, a, { status: "needs_review", note: "" }); repaint(); });
+        reopen.addEventListener("click", async () => {
+          reopen.disabled = true;
+          try { await EP.undo(a.id); } catch (e) { reopen.disabled = false; return EP.toast(e.message); }
+          a = Object.assign({}, a, { status: "needs_review", note: "" }); repaint();
+        });
         return;
       }
       const note = $("#note"), field = $("#note-field"), count = $("#note-count"), err = $("#note-error span");
@@ -237,14 +285,24 @@
         count.classList.toggle("over", n > NOTE_MAX);
         if (n <= NOTE_MAX && n > 0) { field.classList.remove("invalid"); note.removeAttribute("aria-invalid"); }
       });
-      function decide(status) {
+      async function decide(status) {
         const text = note.value.trim();
         if (text.length > NOTE_MAX) return showError(`Shorten the note to ${NOTE_MAX} characters. It is ${text.length} now.`);
         if (status === "investigate" && text.length < 3) return showError("Add a note so the person who follows up knows what to check.");
-        if (!EP.decide(a.id, status, text)) return showError("The decision could not be saved in this browser. Allow site storage and try again.");
+        const buttons = document.querySelectorAll("#decision button");
+        buttons.forEach((b) => (b.disabled = true));
+        try {
+          await EP.decide(a.id, status, text);
+        } catch (e) {
+          buttons.forEach((b) => (b.disabled = false));
+          return showError(e.status ? e.message : "The decision could not be saved. Check that the server is running and try again.");
+        }
         a = Object.assign({}, a, { status, note: text });
         repaint();
-        EP.toast(status === "expected" ? "Marked as expected" : "Flagged to investigate", "Undo", () => { EP.undo(a.id); a = Object.assign({}, a, { status: "needs_review", note: "" }); repaint(); });
+        EP.toast(status === "expected" ? "Marked as expected" : "Flagged to investigate", "Undo", async () => {
+          try { await EP.undo(a.id); } catch (e) { return EP.toast(e.message); }
+          a = Object.assign({}, a, { status: "needs_review", note: "" }); repaint();
+        });
       }
       $("#mark-expected").addEventListener("click", () => decide("expected"));
       $("#mark-investigate").addEventListener("click", () => decide("investigate"));
@@ -317,6 +375,8 @@
 
   P.upload = function () {
     const s = EP.settings();
+    const sampleFile = "meter_MT_155_sample.csv";
+    const sampleUrl = "sample/" + sampleFile;
     let step = 1, file = null, check = null, problem = null, progress = 0, failed = false;
     const steps = () => `<ol class="steps" aria-label="Progress">${["Choose a file", "Check and confirm", "Done"].map((t, i) =>
       `<li class="${i + 1 < step ? "done" : i + 1 === step ? "now" : ""}"${i + 1 === step ? ' aria-current="step"' : ""}><span>${t}</span></li>`).join("")}</ol>`;
@@ -325,7 +385,7 @@
 
     function view() {
       if (step === 3) {
-        return EP.notice("ok", "Readings added", `<p>${F.num(check.summary.rows)} readings for ${esc(EP.settings().meterName)} are in. The forecast for the next 24 hours is ready.</p>`,
+        return EP.notice("ok", "Readings added", `<p>${F.num(check.summary.rows)} readings for ${esc(check.meterName || EP.settings().meterName)} are in. The forecast for the next 24 hours is ready.</p>`,
           '<a class="btn btn-primary" href="index.html">Go to overview</a><button class="btn" type="button" id="reset">Add another file</button>');
       }
       if (step === 1) {
@@ -346,7 +406,7 @@
                 <li>One reading every 15 minutes or every hour</li>
                 <li>At least ${MIN_DAYS} days of readings, so the forecast can learn the weekly pattern</li>
               </ul>
-              <p class="small"><a href="sample/${D.sampleFile}" download>Download a sample file</a> to see the layout.</p>
+              <p class="small"><a href="${sampleUrl}" download>Download a sample file</a> to see the layout.</p>
             </section>
           </div>`;
       }
@@ -382,7 +442,7 @@
           ${failed ? '<div style="margin-top:18px">' + EP.notice("error", "The upload did not finish", "<p>The connection dropped while sending the file. Your file and the details above are still here.</p>") + "</div>" : ""}
           ${uploading ? `<div style="margin-top:20px"><p class="small muted" style="margin-bottom:8px" role="status">Uploading ${esc(file.name)}: ${progress}%</p><div class="progress"><i style="width:${progress}%"></i></div></div>` : ""}
           <div class="btn-row full" style="margin-top:20px"><button class="btn btn-primary" type="submit"${uploading ? " disabled" : ""}>${failed ? "Try again" : uploading ? "Uploading" : "Upload readings"}</button></div>
-          <p class="small muted" style="margin-top:14px">Prototype: the file is checked in this browser and is not sent anywhere yet.</p>
+          <p class="small muted" style="margin-top:14px">${EP.live ? "The file is checked here, checked again on the server, and then the model makes the forecast and the alerts." : "Offline snapshot: start the server to send the file to the model."}</p>
         </form></div>`;
     }
 
@@ -397,7 +457,7 @@
         problem = { title: `${esc(name)} is larger than ${MAX_MB} MB`, body: "<p>Split the readings into shorter periods, or export hourly readings instead of 15-minute ones.</p>" };
         step = 1; return paint();
       }
-      file = { name, size }; check = EP.checkCsv(text); step = 2; paint();
+      file = { name, size, text }; check = EP.checkCsv(text); step = 2; paint();
     }
     function setError(id, msg) {
       const f = $(id);
@@ -418,7 +478,20 @@
         ["dragenter", "dragover"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add("over"); }));
         ["dragleave", "drop"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.remove("over"); }));
         drop.addEventListener("drop", (ev) => ev.dataTransfer.files[0] && read(ev.dataTransfer.files[0]));
-        $("#use-sample").addEventListener("click", () => take(D.sampleFile, D.sampleCsv.length, D.sampleCsv));
+        $("#use-sample").addEventListener("click", async (ev) => {
+          ev.currentTarget.disabled = true;
+          try {
+            const response = EP.live && await fetch(sampleUrl);
+            if (EP.live && !response.ok) throw new Error();
+            const text = EP.live ? await response.text() : D.sampleCsv;
+            if (!file) take(sampleFile, text.length, text);
+          } catch (e) {
+            if (!file) {
+              problem = { title: "The sample could not be loaded", body: "<p>Try again or choose a CSV file.</p>" };
+              paint();
+            }
+          }
+        });
       }
       const form = $("#confirm");
       if (form) form.addEventListener("submit", (ev) => {
@@ -427,23 +500,50 @@
         const okName = setError("#f-name", name ? "" : "Give the meter a name, for example Main building.");
         const okTariff = setError("#f-tariff", !isFinite(t) || t <= 0 ? "Enter the price of one kWh as a number greater than 0, for example 0.15." : t > 100 ? "That is very high for one kWh. Check the price and the currency." : "");
         if (!okName || !okTariff) { (okName ? $("#tariff") : $("#name")).focus(); return; }
-        EP.saveSettings({ meterName: name, tariff: t, currency: $("#currency").value });
+        const currency = $("#currency").value;
         failed = false; progress = 4; paint();
-        const timer = setInterval(() => {
-          progress = Math.min(100, progress + 16);
+        const show = (pct, text) => {
+          progress = pct;
           const bar = $(".progress i"), label = $('[role="status"]');
-          if (bar) bar.style.width = progress + "%";
-          if (label) label.textContent = `Uploading ${file.name}: ${progress}%`;
-          if (progress >= 100) { clearInterval(timer); step = 3; paint(); }
-        }, 260);
+          if (bar) bar.style.width = pct + "%";
+          if (label) label.textContent = text || `Uploading ${file.name}: ${pct}%`;
+        };
+        if (!EP.live) {                    // offline snapshot: nothing to send to
+          failed = true; progress = 0; paint();
+          return;
+        }
+        const fd = new FormData();
+        fd.append("file", new Blob([file.text], { type: "text/csv" }), file.name);
+        fd.append("meter_name", name);
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", "api/upload");
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) show(Math.max(4, Math.round((e.loaded / e.total) * 85))); };
+        xhr.upload.onload = () => show(90, "Running the model on your readings");
+        xhr.onload = () => {
+          let body = {};
+          try { body = JSON.parse(xhr.responseText); } catch (e) { /* not JSON */ }
+          if (xhr.status === 200) {
+            EP.saveSettings({ meterName: "", tariff: t, currency });
+            check.summary = body.summary;
+            check.meterName = body.meter;
+            show(100); step = 3; paint(); return;
+          }
+          progress = 0;
+          if (xhr.status === 422) check = { errors: body.errors || [esc(body.detail || "The server could not use this file.")], warnings: body.warnings || [] };
+          else failed = true;
+          paint();
+        };
+        xhr.onerror = () => { failed = true; progress = 0; paint(); };
+        xhr.send(fd);
       });
     }
 
     EP.shell("upload", `<header class="page-head"><div><h1>Add readings</h1><p class="sub">Upload the meter's past readings as a CSV file</p></div></header><div id="upload-body"></div>`);
     paint();
     // states for design review
+    if (EP.live) return;
     const st = EP.state;
-    if (st === "sample" || st === "ready" || st === "uploading" || st === "failed" || st === "done" || st === "field-errors") take(D.sampleFile, D.sampleCsv.length, D.sampleCsv);
+    if (D.sampleCsv && ["sample", "ready", "uploading", "failed", "done", "field-errors"].includes(st)) take(D.sampleFile, D.sampleCsv.length, D.sampleCsv);
     if (st === "errors") take("meter_export_march.csv", 14800, brokenSample());
     if (st === "wrongtype") take("meter_readings.xlsx", 48200, "");
     if (st === "missing-columns") take("export.csv", 5200, "date;value\n2014-06-19 07:00;120,5\n");
@@ -457,19 +557,18 @@
   P.model = function () {
     const R = D.report, s = EP.settings();
     const row = (r, cols) => `<tr class="${r.key === "xgb" ? "current" : ""}"><td>${r.key === "xgb" ? "<strong>" + r.label + "</strong>" : r.label}</td>${cols(r)}</tr>`;
-    const worst = Math.max(...R.thisMeter.map((r) => r.wape));
-    const cells = (r) => `<td class="num">${F.num(r.mae, 2)}</td><td class="num hide-sm">${F.num(r.rmse, 2)}</td><td class="num">${F.num(r.wape, 2)}%</td>
+    const worst = Math.max(...R.thisMeter.map((r) => r.wape)) || 1;
+    const cells = (r) => `<td class="num">${F.num(r.mae, 2)}</td><td class="num hide-sm">${F.num(r.rmse, 2)}</td><td class="num">${r.wape == null ? "—" : F.num(r.wape, 2) + "%"}</td>
         <td style="width:24%" class="hide-sm"><div class="bar"><i class="${r.key === "xgb" ? "best" : ""}" style="width:${(r.wape / worst) * 100}%"></i></div></td>`;
     const cellsAll = (r) => `<td class="num">${F.num(r.mae, 2)}</td><td class="num hide-sm">${F.num(r.rmse, 2)}</td><td class="num">${F.num(r.wape, 2)}%</td>`;
     const xgb = R.thisMeter.find((r) => r.key === "xgb"), base = R.thisMeter.find((r) => r.key === "baseline");
     const allX = R.allMeters.find((r) => r.key === "xgb"), allB = R.allMeters.find((r) => r.key === "baseline");
-    const gain = Math.round((1 - xgb.mae / base.mae) * 100);
     const head = `<thead><tr><th>Method</th><th class="num">Average miss (MAE), kWh</th><th class="num hide-sm">RMSE, kWh</th><th class="num">Share of consumption (WAPE)</th>`;
 
     EP.shell("model", `<header class="page-head"><div><h1>Model report</h1><p class="sub">How accurate the forecast is, and how alerts are decided</p></div></header>
       <div class="status-wrap"><div>
-        <p class="status-line ok">The forecast for ${esc(s.meterName)} misses by <b>${F.num(xgb.wape, 1)}%</b> on average.</p>
-        <p class="status-meta">That is ${F.num(xgb.mae, 1)} kWh per hour on a meter that uses about ${F.num(R.meanKwh)} kWh per hour, ${gain}% less error than repeating yesterday's reading. Measured on ${R.testPeriod}, a year the model never saw: it was trained on ${R.trainedOn} and its settings were chosen on ${R.settingsChosenOn}.</p>
+        <p class="status-line ok">Forecast error for ${esc(s.meterName)} is <b>${F.num(xgb.mae, 1)} kWh</b> per hour (MAE).</p>
+        <p class="status-meta">The same-hour-yesterday baseline has a MAE of ${F.num(base.mae, 1)} kWh. Measured on ${esc(R.evaluatedOn || R.testPeriod)}. The model was trained on ${R.trainedOn} and its settings were chosen on ${R.settingsChosenOn}.</p>
       </div></div>
       <div class="stack">
         <section class="panel" aria-labelledby="m1"><div class="panel-head"><h2 id="m1">This meter, forecast one day ahead</h2><span class="muted small">Lower is better</span></div>
@@ -484,10 +583,10 @@
           </section>
           <section class="panel panel-pad stack" aria-labelledby="m3"><h2 id="m3">How an alert is decided</h2>
             <dl class="detail-list">
-              <dt>Usual forecast error</dt><dd>${F.num(R.errorStdKwh, 1)} kWh per hour for this meter (standard deviation, measured on ${R.settingsChosenOn})</dd>
+              <dt>Usual forecast error</dt><dd>${F.num(R.errorStdKwh, 1)} kWh per hour for this meter (standard deviation, measured on ${esc(R.stdMeasuredOn || R.settingsChosenOn)})</dd>
               <dt>Alert when</dt><dd>the reading is more than ${R.stdMultiplier} &times; that, ${F.num(R.thresholdKwh)} kWh, away from the forecast</dd>
               <dt>Hours flagged in 2014</dt><dd>${F.num(R.flaggedHoursPct, 1)}% across all meters, about ${F.num(R.flaggedHoursPerMeterMonth)} hours per meter a month</dd>
-              <dt>This meter in 2014</dt><dd>${R.alerts2014.total} alerts, about ${F.num(R.alerts2014.perMonth)} a month</dd>
+              <dt>This meter, same period</dt><dd>${(R.alertsEvaluated || R.alerts2014).total} alerts, about ${F.num((R.alertsEvaluated || R.alerts2014).perMonth)} a month</dd>
             </dl>
           </section>
         ${EP.notice("info", "How to read an alert", "<p>An alert means a reading was far from what this meter usually uses at that time. It is a reason to look, not proof of a fault: the dataset has no list of real faults, so the alerts cannot be scored for accuracy. Public holidays often trigger alerts, because the model does not know about them. You mark those as expected in one step.</p>")}
@@ -515,7 +614,7 @@
             <input type="radio" name="sens" value="${l.label}"${l.label === s.sensitivity ? " checked" : ""}>
             <strong>${l.label}</strong><small>${explain[l.label]}</small>
             <span class="per"><b>${F.num(l.alertsPerMonth)}</b>alerts a month</span></label>`).join("")}</div>
-          <p class="hint small muted" style="margin-top:12px">Alerts a month is what each level would have produced for this meter in 2014.</p>
+          <p class="hint small muted" style="margin-top:12px">Alerts a month is what each level would have produced for this meter${D.report.evaluatedOn ? " on " + esc(D.report.evaluatedOn.split(" (")[0]) : " in 2014"}.</p>
         </section>
         <div class="btn-row full"><button class="btn btn-primary" type="submit">Save changes</button><button class="btn" type="button" id="clear">Clear saved review decisions</button></div>
       </form>`);
@@ -535,7 +634,9 @@
       const ok = EP.saveSettings({ meterName: name, tariff: t, currency: $("#currency").value, sensitivity: document.querySelector('input[name="sens"]:checked').value });
       EP.toast(ok ? "Changes saved" : "Changes could not be saved in this browser");
     });
-    $("#clear").addEventListener("click", () => { EP.saveSettings({ decisions: {} }); EP.toast("Review decisions cleared"); });
+    $("#clear").addEventListener("click", async () => {
+      try { await EP.clearDecisions(); EP.toast("Review decisions cleared"); } catch (e) { EP.toast(e.message); }
+    });
     if (EP.state === "errors") { $("#name").value = ""; $("#tariff").value = "abc"; $("#settings").requestSubmit(); }
     if (EP.state === "saved") EP.toast("Changes saved");
   };
@@ -544,6 +645,7 @@
   P.states = function () {
     function alertStates() {
       const all = D.alerts, open = all.find((a) => a.status === "needs_review") || all[0];
+      if (!open) return [["alerts.html", "Alerts"]];
       const out = [[`alert.html?id=${open.id}`, "Open alert"], [`alert.html?id=${open.id}&state=note-error`, "Note required"],
         [`alert.html?id=${open.id}&state=saved`, "Decision saved"]];
       const drop = all.find((a) => a.direction === "drop" && a.holiday) || all.find((a) => a.direction === "drop");
@@ -566,8 +668,21 @@
         <ul class="req" style="columns:2;column-gap:32px">${items.map(([href, label]) => `<li><a href="${href}">${label}</a></li>`).join("")}</ul></section>`).join("")}</div>`);
   };
 
-  document.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("DOMContentLoaded", async () => {
     const page = document.body.dataset.page;
-    if (P[page]) P[page]();
+    if (!P[page]) return;
+    const nav = { alert: "alerts", states: "" }[page] ?? page;
+    EP.shell(nav, `<div class="stack" style="margin-top:8px">${loadingBlock(0)}${loadingBlock(3)}</div>`);
+    const ok = await EP.load();
+    D = EP.data;
+    if (!ok) {
+      return EP.shell(nav, `<header class="page-head"><div><h1>EnergyPulse</h1></div></header>` +
+        EP.notice("error", "The model could not be reached",
+          `<p>${esc(EP.loadError.message)} Check the connection and try again.</p>`,
+          '<a class="btn" href="">Try again</a>'));
+    }
+    if (EP.live && D.demoOnly && page === "upload" && D.dataset) return P.overview();
+    if (EP.live && ((D.dataset === null && page !== "upload") || (D.demoOnly && page === "upload"))) return workspaceStart(nav);
+    P[page]();
   });
 })();

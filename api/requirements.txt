@@ -1,0 +1,9 @@
+fastapi==0.115.12
+uvicorn==0.34.2
+python-multipart==0.0.20
+pandas==2.2.3
+numpy==2.2.6
+xgboost-cpu==3.4.1; sys_platform == "linux" and (platform_machine == "x86_64" or platform_machine == "aarch64")
+xgboost==3.4.1; sys_platform != "linux" or (platform_machine != "x86_64" and platform_machine != "aarch64")
+scikit-learn==1.6.1
+python-dateutil==2.9.0.post0
