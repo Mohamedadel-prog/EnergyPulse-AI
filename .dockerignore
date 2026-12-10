@@ -1,0 +1,14 @@
+.git
+**/__pycache__
+**/.ipynb_checkpoints
+anaconda_projects
+ml/notebooks
+ml/data/features.csv
+ml/data/features.csv.gz
+ml/export_ui_data.py
+ui/figma
+ui/screenshots
+ui/design
+docs
+data
+*.zip

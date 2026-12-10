@@ -1,9 +1,7 @@
-/* EnergyPulse AI - shared interface code (no framework, no build step).
-   Data comes from assets/data.js, which is exported from the trained model
-   by ml/src/export_ui_data.py. Connecting to the live API is the next milestone. */
+/* EnergyPulse AI - shared interface code (no framework, no build step). */
 (function () {
   "use strict";
-  const D = window.EP_DATA;
+  let D = {};
   const EP = (window.EP = {});
   EP.data = D;
   EP.state = new URLSearchParams(location.search).get("state") || "";
@@ -21,7 +19,7 @@
   };
   const SYMBOL = { EUR: "€", USD: "$", EGP: "EGP " };
   EP.fmt = {
-    num: (v, d = 0) => Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }),
+    num: (v, d = 0) => v == null ? "—" : Number(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }),
     kwh: (v, d = 0) => EP.fmt.num(v, d) + " kWh",
     time: (dt) => pad(dt.getHours()) + ":" + pad(dt.getMinutes()),
     day: (dt) => DAYS[dt.getDay()] + " " + dt.getDate() + " " + MONTHS[dt.getMonth()],
@@ -44,27 +42,91 @@
   EP.settings = function () {
     const s = read();
     return {
-      tariff: s.tariff != null ? s.tariff : D.tariff.value,
-      currency: s.currency || D.tariff.currency,
+      tariff: s.tariff ?? D.tariff?.value ?? 0.15,
+      currency: s.currency || D.tariff?.currency || "EUR",
       sensitivity: s.sensitivity || "Standard",
-      meterName: s.meterName || D.meter.name,
+      meterName: s.meterName || D.meter?.name || "",
     };
   };
   EP.saveSettings = (patch) => write(Object.assign(read(), patch));
-  EP.alerts = function () {
-    const dec = read().decisions || {};
-    return D.alerts.map((a) => Object.assign({}, a, dec[a.id] || {}));
+  // ------------------------------------------------------------ talking to the model (FastAPI)
+  // Served by the API (http://...) the screens use live model output. Opened as a plain file they
+  // fall back to the snapshot in data.js, so the design can still be reviewed without a server.
+  EP.live = location.protocol.startsWith("http");
+  EP.SENS = { "Fewer alerts": 4, "Standard": 3, "More alerts": 2.5 };
+  EP.sensitivity = () => EP.SENS[EP.settings().sensitivity] || 3;
+  EP.api = async function (path, opts) {
+    const res = await fetch("api/" + path, opts);
+    let body = null;
+    try { body = await res.json(); } catch (e) { /* no JSON body */ }
+    if (!res.ok) {
+      const msg = body && (typeof body.detail === "string" ? body.detail : (body.errors || []).join(" "));
+      const err = new Error(msg || "The server answered " + res.status + ".");
+      err.status = res.status; err.body = body;
+      throw err;
+    }
+    return body;
   };
-  EP.decide = function (id, status, note) {
+  EP.load = async function () {
+    try {
+      if (EP.live) {
+        D = await EP.api("dashboard?sensitivity=" + EP.sensitivity());
+      } else {
+        D = await new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = "assets/data.js";
+          script.onload = () => resolve(window.EP_DATA);
+          script.onerror = () => reject(new Error("The offline design snapshot could not be loaded."));
+          document.head.append(script);
+        });
+      }
+      EP.data = D;
+      return true;
+    } catch (e) {
+      EP.loadError = e;
+      return false;
+    }
+  };
+  const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+  // review decisions: saved on the server when it runs, in this browser otherwise
+  EP.alerts = function () {
+    if (EP.live) return (D.alerts || []).map((a) => Object.assign({}, a));
+    const dec = read().decisions || {};
+    return (D.alerts || []).map((a) => Object.assign({}, a, dec[a.id] || {}));
+  };
+  function setLocal(id, patch) {
+    const a = D.alerts.find((x) => x.id === id);
+    if (a) Object.assign(a, patch);
+  }
+  function decisionPath(id) {
+    return "alerts/" + encodeURIComponent(id) + "/decision?sensitivity=" + EP.sensitivity();
+  }
+  EP.decide = async function (id, status, note) {
+    if (EP.live) {
+      await EP.api(decisionPath(id), json({ status, note }));
+      setLocal(id, { status, note });
+      return true;
+    }
     const s = read();
     s.decisions = s.decisions || {};
-    s.decisions[id] = { status, note, demo: false };
-    return write(s);
+    s.decisions[id] = { status, note };
+    if (!write(s)) throw new Error("The decision could not be saved in this browser. Allow site storage and try again.");
+    return true;
   };
-  EP.undo = function (id) {
+  EP.undo = async function (id) {
+    if (EP.live) {
+      await EP.api(decisionPath(id), { method: "DELETE" });
+      setLocal(id, { status: "needs_review", note: "" });
+      return true;
+    }
     const s = read();
     if (s.decisions) delete s.decisions[id];
     return write(s);
+  };
+  EP.clearDecisions = async function () {
+    if (EP.live) { await EP.api("decisions", { method: "DELETE" }); return true; }
+    return EP.saveSettings({ decisions: {} });
   };
   EP.cost = (a) => Math.max(a.excess, 0) * EP.settings().tariff;
 
@@ -95,8 +157,12 @@
   EP.shell = function (page, html) {
     const open = EP.alerts().filter((a) => a.status === "needs_review").length;
     const hideCount = EP.state === "empty" || EP.state === "loading";
-    const now = EP.parse(D.now);
-    const nav = NAV.map(([id, href, label, short]) => {
+    const footer = EP.live
+      ? D.meter
+        ? `<strong>${D.dataset === "demo" ? "Historical demo" : "Uploaded readings"}</strong>${EP.esc(D.meter.name)} · XGBoost forecast`
+        : `<strong>Energy workspace</strong>${EP.loadError ? "Model unavailable" : D.dataset === null ? "No meter loaded" : "Connecting to the model"}`
+      : `<strong>Offline design preview</strong><a href="states.html">All screens and states</a>`;
+    const nav = NAV.filter(([id]) => !(D.demoOnly && id === "upload")).map(([id, href, label, short]) => {
       const cur = id === page ? ' aria-current="page"' : "";
       const count = id === "alerts" && open && !hideCount ? `<span class="count" aria-label="${open} alerts need review">${open}</span>` : "";
       return `<a href="${href}"${cur}>${EP.icon[id]}<span class="label"><span class="long">${label}</span><span class="short" hidden>${short}</span></span>${count}</a>`;
@@ -106,7 +172,7 @@
         <aside class="rail">
           <a class="brand" href="index.html">${MARK}<span class="brand-name">Energy<span>Pulse</span></span></a>
           <nav class="nav" aria-label="Main">${nav}</nav>
-          <div class="rail-foot"><strong>Prototype workspace</strong>Readings, forecasts and alerts come from the trained model on UCI meter ${D.meter.id}. The clock is set to ${EP.fmt.dayTime(now)}, 2014.<br><a href="states.html">All screens and states</a></div>
+          <div class="rail-foot">${footer}</div>
         </aside>
         <main class="main" id="main">
           <div class="topbar">${MARK}<span class="brand-name">Energy<span style="color:var(--mint)">Pulse</span></span></div>

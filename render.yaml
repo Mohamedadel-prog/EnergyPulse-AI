@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: energypulse-ai-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENERGYPULSE_DEMO_ONLY
+        value: "1"
