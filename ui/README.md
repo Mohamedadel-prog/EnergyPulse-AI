@@ -5,7 +5,7 @@ The FastAPI server (`api/`) serves these pages at http://localhost:8000 and the 
 model's answers from `/api/...`. See the main README to start it.
 
 | File | Screen |
-|---|---|
+|----|----|
 | `index.html` | Start with an empty workspace, add readings or open the historical demo. Once a meter is loaded, see actuals, forecasts and alerts. |
 | `upload.html` | Add readings: choose a CSV, check it, confirm |
 | `alerts.html` | Alerts list with status filter |
