@@ -70,6 +70,7 @@ def set_meter(response, workspace_id, dataset, meter_name, readings=None):
 
 
 def check_sensitivity(sensitivity):
+    """Reject anomaly sensitivities other than the three levels the UI offers."""
     if sensitivity not in (2.5, 3.0, 4.0):
         raise HTTPException(422, "sensitivity must be 2.5, 3 or 4")
 
