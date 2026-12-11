@@ -163,3 +163,5 @@ operator review. Fault detection accuracy and energy savings still need field va
 
 The plain-file design preview uses the saved snapshot in `ui/assets/data.js`. The served
 workspace loads forecasts and alerts through the API.
+
+Thanks!
