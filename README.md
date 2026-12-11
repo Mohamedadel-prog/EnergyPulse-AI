@@ -13,7 +13,7 @@ Add a CSV export or open the historical demo to generate forecasts and alerts.
 | The app (model + UI) | `docker compose up`, then open http://localhost:8000 (see **Run the app**) |
 | API code | `api/main.py` (routes), `api/service.py` (features, model, alerts) |
 | UI screens | `ui/design/EnergyPulse_UI_Design.pdf`, `ui/screenshots/`, `ui/figma/` |
-| Team guide (Arabic): every step and likely questions | `docs/Team_Guide_AR.html` |
+| Technical Documentation | [View documentation](docs/Technical_Documentation.md) |
 
 ## Results (test year 2014, never used for training or for choosing settings)
 
