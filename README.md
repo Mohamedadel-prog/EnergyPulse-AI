@@ -171,8 +171,8 @@ EnergyPulse AI was developed by:
 - Mohamed Adel Salah
 - Mohamed Diaa El-Sayed
 - Sara Ahmed Nabih
-- Riham Reda Abdallah
-- Abdel Baset Mohamed Abdel Baset
+- Reham Reda Abdallah
+- AbdelBaset Mohamed AbdelBaset
 
 Faculty of Computers and Information Sciences  
 Mansoura University — Academic Year 2026/2027
