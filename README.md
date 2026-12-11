@@ -164,4 +164,19 @@ operator review. Fault detection accuracy and energy savings still need field va
 The plain-file design preview uses the saved snapshot in `ui/assets/data.js`. The served
 workspace loads forecasts and alerts through the API.
 
-Thanks!
+## Project Team
+
+EnergyPulse AI was developed by:
+
+- Mohamed Adel Salah
+- Mohamed Diaa El-Sayed
+- Sara Ahmed Nabih
+- Riham Reda Abdallah
+- Abdel Baset Mohamed Abdel Baset
+
+Faculty of Computers and Information Sciences  
+Mansoura University — Academic Year 2026/2027
+
+---
+
+Thank you for exploring EnergyPulse AI!
